@@ -4,13 +4,11 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  TextInput as NativeTextInput,
   View,
 } from "react-native";
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
-import { useFormik } from "formik";
 import {
   Button,
   Chip,
@@ -21,7 +19,6 @@ import {
   TextInput,
   useTheme,
 } from "react-native-paper";
-import * as Yup from "yup";
 
 import {
   JOB_STATUSES,
@@ -43,7 +40,7 @@ export interface JobFormModalProps {
   testID?: string;
 }
 
-interface FormValues {
+interface FormState {
   company: string;
   role: string;
   status: JobStatus;
@@ -51,6 +48,12 @@ interface FormValues {
   appliedDate: string;
   jobUrl: string;
   notes: string;
+}
+
+interface FormErrors {
+  company?: string;
+  role?: string;
+  appliedDate?: string;
 }
 
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -66,10 +69,10 @@ function getTodayDateString(): string {
   return formatLocalDate(new Date());
 }
 
-function isValidCalendarDate(rawDate: string): boolean {
+function parseDateString(rawDate: string): Date {
   const match = DATE_PATTERN.exec(rawDate.trim());
   if (!match) {
-    return false;
+    return new Date();
   }
 
   const year = Number(match[1]);
@@ -77,30 +80,19 @@ function isValidCalendarDate(rawDate: string): boolean {
   const day = Number(match[3]);
   const parsed = new Date(year, monthIndex, day);
 
-  return (
-    !Number.isNaN(parsed.getTime()) &&
-    parsed.getFullYear() === year &&
-    parsed.getMonth() === monthIndex &&
-    parsed.getDate() === day
-  );
-}
-
-function parseDateString(rawDate: string): Date {
-  if (!isValidCalendarDate(rawDate)) {
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== monthIndex ||
+    parsed.getDate() !== day
+  ) {
     return new Date();
   }
 
-  const match = DATE_PATTERN.exec(rawDate.trim());
-  if (!match) {
-    return new Date();
-  }
-
-  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return parsed;
 }
 
-function buildInitialFormValues(
-  initialJob?: JobApplication | null,
-): FormValues {
+function buildInitialFormState(initialJob?: JobApplication | null): FormState {
   if (initialJob) {
     return {
       company: initialJob.company,
@@ -129,66 +121,37 @@ function toOptionalTrimmed(value: string): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-const jobFormValidationSchema: Yup.ObjectSchema<FormValues> = Yup.object({
-  company: Yup.string()
-    .trim()
-    .required("Nama perusahaan wajib diisi.")
-    .defined(),
-  role: Yup.string().trim().required("Posisi / role wajib diisi.").defined(),
-  status: Yup.mixed<JobStatus>()
-    .oneOf([...JOB_STATUSES], "Status lamaran tidak valid.")
-    .required("Status lamaran wajib dipilih."),
-  salary: Yup.string().defined(),
-  appliedDate: Yup.string()
-    .trim()
-    .required("Tanggal melamar wajib diisi.")
-    .matches(DATE_PATTERN, "Gunakan format tanggal YYYY-MM-DD.")
-    .test("valid-calendar-date", "Tanggal melamar tidak valid.", (value) =>
-      Boolean(value && isValidCalendarDate(value)),
-    )
-    .defined(),
-  jobUrl: Yup.string()
-    .trim()
-    .url("Format URL tidak valid (contoh: https://example.com).")
-    .defined(),
-  notes: Yup.string().defined(),
-});
+function validateForm(form: FormState): FormErrors {
+  const errors: FormErrors = {};
 
-interface UncontrolledPaperInputProps extends Omit<
-  React.ComponentProps<typeof TextInput>,
-  "value" | "defaultValue" | "render"
-> {
-  defaultValue: string;
+  if (form.company.trim().length === 0) {
+    errors.company = "Nama perusahaan wajib diisi.";
+  }
+
+  if (form.role.trim().length === 0) {
+    errors.role = "Posisi / role wajib diisi.";
+  }
+
+  const trimmedDate = form.appliedDate.trim();
+  if (trimmedDate.length === 0) {
+    errors.appliedDate = "Tanggal melamar wajib diisi.";
+  } else if (!DATE_PATTERN.test(trimmedDate)) {
+    errors.appliedDate = "Gunakan format tanggal YYYY-MM-DD.";
+  }
+
+  return errors;
+}
+
+function clearFieldError(prev: FormErrors, field: keyof FormState): FormErrors {
+  if (field !== "company" && field !== "role" && field !== "appliedDate") {
+    return prev;
+  }
+
+  return prev[field] ? { ...prev, [field]: undefined } : prev;
 }
 
 /**
- * Wrapper TextInput uncontrolled agar native input mempertahankan posisi kursor saat teks diedit di tengah.
- */
-function UncontrolledPaperInput({
-  defaultValue,
-  ...rest
-}: UncontrolledPaperInputProps) {
-  return (
-    <TextInput
-      {...rest}
-      defaultValue={defaultValue}
-      render={({ value: _ignoredValue, ref: paperRef, ...nativeProps }) => (
-        <NativeTextInput
-          {...nativeProps}
-          ref={
-            paperRef as unknown as React.Ref<
-              React.ComponentRef<typeof NativeTextInput>
-            >
-          }
-          defaultValue={defaultValue}
-        />
-      )}
-    />
-  );
-}
-
-/**
- * Dialog form berbasis Formik + Yup untuk menambah atau mengedit lamaran pekerjaan.
+ * Dialog form untuk menambah lamaran pekerjaan baru atau mengedit lamaran yang sudah ada.
  */
 export function JobFormModal({
   visible,
@@ -199,56 +162,19 @@ export function JobFormModal({
 }: JobFormModalProps) {
   const theme = useTheme();
   const isEditMode = Boolean(initialJob);
+  const [form, setForm] = useState<FormState>(() =>
+    buildInitialFormState(initialJob),
+  );
+  const [errors, setErrors] = useState<FormErrors>({});
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [formSessionKey, setFormSessionKey] = useState(0);
-
-  const formik = useFormik<FormValues>({
-    initialValues: buildInitialFormValues(initialJob),
-    validationSchema: jobFormValidationSchema,
-    validateOnBlur: true,
-    validateOnChange: false,
-    onSubmit: (values, { setSubmitting }) => {
-      onSubmit({
-        company: values.company.trim(),
-        role: values.role.trim(),
-        status: values.status,
-        salary: toOptionalTrimmed(values.salary),
-        appliedDate: values.appliedDate.trim(),
-        jobUrl: toOptionalTrimmed(values.jobUrl),
-        notes: toOptionalTrimmed(values.notes),
-      });
-      setSubmitting(false);
-    },
-  });
-
-  const { resetForm } = formik;
 
   useEffect(() => {
     setShowDatePicker(false);
     if (visible) {
-      resetForm({ values: buildInitialFormValues(initialJob) });
-      setFormSessionKey((prev) => prev + 1);
+      setForm(buildInitialFormState(initialJob));
+      setErrors({});
     }
-  }, [visible, initialJob, resetForm]);
-
-  const handleTextChange = (
-    field: Exclude<keyof FormValues, "status" | "appliedDate">,
-    text: string,
-  ) => {
-    const shouldValidate = Boolean(formik.errors[field]);
-    void formik.setFieldValue(field, text, shouldValidate);
-  };
-
-  const getFieldError = (field: keyof FormValues): string | undefined => {
-    const isFieldVisibleError =
-      Boolean(formik.touched[field]) || formik.submitCount > 0;
-    return isFieldVisibleError ? formik.errors[field] : undefined;
-  };
-
-  const companyError = getFieldError("company");
-  const roleError = getFieldError("role");
-  const appliedDateError = getFieldError("appliedDate");
-  const jobUrlError = getFieldError("jobUrl");
+  }, [visible, initialJob]);
 
   const openDatePicker = () => {
     setShowDatePicker(true);
@@ -269,9 +195,33 @@ export function JobFormModal({
       return;
     }
 
-    const formattedDate = formatLocalDate(selectedDate);
-    void formik.setFieldValue("appliedDate", formattedDate, true);
-    void formik.setFieldTouched("appliedDate", true, false);
+    updateField("appliedDate", formatLocalDate(selectedDate));
+  };
+
+  const updateField = <K extends keyof FormState>(
+    field: K,
+    value: FormState[K],
+  ) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    setErrors((prev) => clearFieldError(prev, field));
+  };
+
+  const handleSubmit = () => {
+    const validationErrors = validateForm(form);
+    if (Object.keys(validationErrors).length > 0) {
+      setErrors(validationErrors);
+      return;
+    }
+
+    onSubmit({
+      company: form.company.trim(),
+      role: form.role.trim(),
+      status: form.status,
+      salary: toOptionalTrimmed(form.salary),
+      appliedDate: form.appliedDate.trim(),
+      jobUrl: toOptionalTrimmed(form.jobUrl),
+      notes: toOptionalTrimmed(form.notes),
+    });
   };
 
   return (
@@ -288,47 +238,44 @@ export function JobFormModal({
 
         <Dialog.ScrollArea style={styles.scrollArea}>
           <ScrollView
-            key={formSessionKey}
             contentContainerStyle={styles.formContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.fieldGroup}>
-              <UncontrolledPaperInput
+              <TextInput
                 mode="outlined"
                 label="Perusahaan *"
                 placeholder="Contoh: Nusantara Tech"
-                defaultValue={formik.initialValues.company}
-                onChangeText={(text) => handleTextChange("company", text)}
-                onBlur={() => void formik.setFieldTouched("company", true)}
-                error={Boolean(companyError)}
+                value={form.company}
+                onChangeText={(text) => updateField("company", text)}
+                error={Boolean(errors.company)}
                 autoCapitalize="words"
                 returnKeyType="next"
                 testID={testID ? `${testID}-company` : undefined}
               />
-              {companyError ? (
+              {errors.company ? (
                 <HelperText type="error" visible padding="none">
-                  {companyError}
+                  {errors.company}
                 </HelperText>
               ) : null}
             </View>
 
             <View style={styles.fieldGroup}>
-              <UncontrolledPaperInput
+              <TextInput
                 mode="outlined"
                 label="Posisi / Role *"
                 placeholder="Contoh: React Native Engineer"
-                defaultValue={formik.initialValues.role}
-                onChangeText={(text) => handleTextChange("role", text)}
-                onBlur={() => void formik.setFieldTouched("role", true)}
-                error={Boolean(roleError)}
+                value={form.role}
+                onChangeText={(text) => updateField("role", text)}
+                error={Boolean(errors.role)}
                 autoCapitalize="words"
                 returnKeyType="next"
                 testID={testID ? `${testID}-role` : undefined}
               />
-              {roleError ? (
+              {errors.role ? (
                 <HelperText type="error" visible padding="none">
-                  {roleError}
+                  {errors.role}
                 </HelperText>
               ) : null}
             </View>
@@ -342,7 +289,7 @@ export function JobFormModal({
               </Text>
               <View style={styles.statusChips}>
                 {JOB_STATUSES.map((status) => {
-                  const isSelected = formik.values.status === status;
+                  const isSelected = form.status === status;
 
                   return (
                     <Chip
@@ -352,9 +299,7 @@ export function JobFormModal({
                       showSelectedOverlay
                       showSelectedCheck
                       compact
-                      onPress={() =>
-                        void formik.setFieldValue("status", status)
-                      }
+                      onPress={() => updateField("status", status)}
                       accessibilityState={{ selected: isSelected }}
                       style={[
                         styles.statusChip,
@@ -385,9 +330,9 @@ export function JobFormModal({
                 <TextInput
                   mode="outlined"
                   label="Tanggal Melamar *"
-                  value={formik.values.appliedDate}
+                  value={form.appliedDate}
                   editable={false}
-                  error={Boolean(appliedDateError)}
+                  error={Boolean(errors.appliedDate)}
                   right={
                     <TextInput.Icon
                       icon="calendar"
@@ -399,16 +344,16 @@ export function JobFormModal({
                 />
               </Pressable>
               <HelperText
-                type={appliedDateError ? "error" : "info"}
+                type={errors.appliedDate ? "error" : "info"}
                 visible
                 padding="none"
               >
-                {appliedDateError ??
+                {errors.appliedDate ??
                   "Ketuk kolom atau ikon kalender untuk memilih tanggal"}
               </HelperText>
               {showDatePicker ? (
                 <DateTimePicker
-                  value={parseDateString(formik.values.appliedDate)}
+                  value={parseDateString(form.appliedDate)}
                   mode="date"
                   display={Platform.OS === "ios" ? "spinner" : "default"}
                   themeVariant={theme.dark ? "dark" : "light"}
@@ -418,40 +363,35 @@ export function JobFormModal({
               ) : null}
             </View>
 
-            <UncontrolledPaperInput
+            <TextInput
               mode="outlined"
               label="Gaji (Opsional)"
               placeholder="Contoh: Rp 15.000.000 / bln"
-              defaultValue={formik.initialValues.salary}
-              onChangeText={(text) => handleTextChange("salary", text)}
-              onBlur={() => void formik.setFieldTouched("salary", true)}
+              value={form.salary}
+              onChangeText={(text) => updateField("salary", text)}
               returnKeyType="next"
               testID={testID ? `${testID}-salary` : undefined}
             />
 
-            <View style={styles.fieldGroup}>
-              <UncontrolledPaperInput
-                mode="outlined"
-                label="URL Lowongan (Opsional)"
-                placeholder="https://..."
-                defaultValue={formik.initialValues.jobUrl}
-                onChangeText={(text) => handleTextChange("jobUrl", text)}
-                onBlur={() => void formik.setFieldTouched("jobUrl", true)}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-                returnKeyType="next"
-                testID={testID ? `${testID}-job-url` : undefined}
-              />
-            </View>
+            <TextInput
+              mode="outlined"
+              label="URL Lowongan (Opsional)"
+              placeholder="https://..."
+              value={form.jobUrl}
+              onChangeText={(text) => updateField("jobUrl", text)}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="next"
+              testID={testID ? `${testID}-job-url` : undefined}
+            />
 
-            <UncontrolledPaperInput
+            <TextInput
               mode="outlined"
               label="Catatan (Opsional)"
               placeholder="Tahapan interview, nama HR, atau catatan penting lainnya"
-              defaultValue={formik.initialValues.notes}
-              onChangeText={(text) => handleTextChange("notes", text)}
-              onBlur={() => void formik.setFieldTouched("notes", true)}
+              value={form.notes}
+              onChangeText={(text) => updateField("notes", text)}
               multiline
               numberOfLines={3}
               style={styles.notesInput}
@@ -470,8 +410,7 @@ export function JobFormModal({
           </Button>
           <Button
             mode="contained"
-            onPress={() => formik.handleSubmit()}
-            disabled={formik.isSubmitting}
+            onPress={handleSubmit}
             testID={testID ? `${testID}-submit` : undefined}
           >
             {isEditMode ? "Simpan Perubahan" : "Simpan"}
