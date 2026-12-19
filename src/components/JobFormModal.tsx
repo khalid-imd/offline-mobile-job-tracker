@@ -168,11 +168,7 @@ function FormTextInput({ value, ...rest }: FormTextInputProps) {
       {...rest}
       defaultValue={initialValue}
       render={({ value: _ignored, ref, ...nativeProps }) => (
-        <NativeTextInput
-          {...nativeProps}
-          // ref={ref as unknown as React.Ref<NativeTextInput>}
-          defaultValue={initialValue}
-        />
+        <NativeTextInput {...nativeProps} defaultValue={initialValue} />
       )}
     />
   );
