@@ -4,6 +4,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  TextInput as NativeTextInput,
   View,
 } from "react-native";
 import DateTimePicker, {
@@ -150,6 +151,33 @@ function clearFieldError(prev: FormErrors, field: keyof FormState): FormErrors {
   return prev[field] ? { ...prev, [field]: undefined } : prev;
 }
 
+type FormTextInputProps = Omit<
+  React.ComponentProps<typeof TextInput>,
+  "defaultValue" | "render"
+>;
+
+/**
+ * TextInput Paper dengan native input uncontrolled agar kursor tidak lompat
+ * saat teks diedit di tengah. `value` hanya dipakai sebagai nilai awal saat mount.
+ */
+function FormTextInput({ value, ...rest }: FormTextInputProps) {
+  const initialValue = React.useRef(value).current;
+
+  return (
+    <TextInput
+      {...rest}
+      defaultValue={initialValue}
+      render={({ value: _ignored, ref, ...nativeProps }) => (
+        <NativeTextInput
+          {...nativeProps}
+          // ref={ref as unknown as React.Ref<NativeTextInput>}
+          defaultValue={initialValue}
+        />
+      )}
+    />
+  );
+}
+
 /**
  * Dialog form untuk menambah lamaran pekerjaan baru atau mengedit lamaran yang sudah ada.
  */
@@ -167,12 +195,14 @@ export function JobFormModal({
   );
   const [errors, setErrors] = useState<FormErrors>({});
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [formVersion, setFormVersion] = useState(0);
 
   useEffect(() => {
     setShowDatePicker(false);
     if (visible) {
       setForm(buildInitialFormState(initialJob));
       setErrors({});
+      setFormVersion((v) => v + 1);
     }
   }, [visible, initialJob]);
 
@@ -238,12 +268,13 @@ export function JobFormModal({
 
         <Dialog.ScrollArea style={styles.scrollArea}>
           <ScrollView
+            key={formVersion}
             contentContainerStyle={styles.formContent}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.fieldGroup}>
-              <TextInput
+              <FormTextInput
                 mode="outlined"
                 label="Perusahaan *"
                 placeholder="Contoh: Nusantara Tech"
@@ -262,7 +293,7 @@ export function JobFormModal({
             </View>
 
             <View style={styles.fieldGroup}>
-              <TextInput
+              <FormTextInput
                 mode="outlined"
                 label="Posisi / Role *"
                 placeholder="Contoh: React Native Engineer"
@@ -363,7 +394,7 @@ export function JobFormModal({
               ) : null}
             </View>
 
-            <TextInput
+            <FormTextInput
               mode="outlined"
               label="Gaji (Opsional)"
               placeholder="Contoh: Rp 15.000.000 / bln"
@@ -373,7 +404,7 @@ export function JobFormModal({
               testID={testID ? `${testID}-salary` : undefined}
             />
 
-            <TextInput
+            <FormTextInput
               mode="outlined"
               label="URL Lowongan (Opsional)"
               placeholder="https://..."
@@ -386,7 +417,7 @@ export function JobFormModal({
               testID={testID ? `${testID}-job-url` : undefined}
             />
 
-            <TextInput
+            <FormTextInput
               mode="outlined"
               label="Catatan (Opsional)"
               placeholder="Tahapan interview, nama HR, atau catatan penting lainnya"
